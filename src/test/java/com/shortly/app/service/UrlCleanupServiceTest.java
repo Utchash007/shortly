@@ -3,10 +3,6 @@ package com.shortly.app.service;
 import com.shortly.app.entity.Url;
 import com.shortly.app.repository.UrlRepository;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
 import java.util.List;
@@ -14,53 +10,52 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/**
- * Unit tests for scheduled expiration cleanup.
- */
-@ExtendWith(MockitoExtension.class)
 class UrlCleanupServiceTest {
+    private final UrlRepository urls = mock(UrlRepository.class);
+    private final UrlCacheService cache = mock(UrlCacheService.class);
+    private final UrlExpirationBatchService batches = new UrlExpirationBatchService(urls);
 
-    @Mock
-    private UrlRepository urlRepository;
-
-    @Mock
-    private UrlCacheService urlCacheService;
-
-    @InjectMocks
-    private UrlCleanupService cleanupService;
-
-    /**
-     * Verifies expired links are deactivated, saved and evicted.
-     */
     @Test
-    void deactivateExpiredUrls_deactivatesSavesAndEvicts() {
-        Url expired = Url.create("https://example.com", "expcode1", null,
-                Instant.now().minusSeconds(60));
-        when(urlRepository.findByExpiresAtBeforeAndActiveTrue(any()))
+    void deactivatesAndReturnsKeysForCommittedBatch() {
+        Url expired = Url.create("https://example.com", "expcode1", "other", Instant.now().minusSeconds(60));
+        when(urls.findTop500ByExpiresAtBeforeAndActiveTrueOrderByIdAsc(any()))
                 .thenReturn(List.of(expired));
 
-        cleanupService.deactivateExpiredUrls();
+        var result = batches.deactivateNextBatch(Instant.now());
 
         assertFalse(expired.isActive());
-        verify(urlRepository).saveAll(List.of(expired));
-        verify(urlCacheService).evict("expcode1");
+        verify(urls).saveAll(List.of(expired));
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("expcode1", "other"), result.keys());
+        org.junit.jupiter.api.Assertions.assertEquals(1, result.count());
     }
 
-    /**
-     * Verifies a clean run touches nothing.
-     */
     @Test
-    void deactivateExpiredUrls_skipsWorkWhenNothingExpired() {
-        when(urlRepository.findByExpiresAtBeforeAndActiveTrue(any()))
+    void handlesMultipleBatchesAndEvictsAfterEach() {
+        var batch = mock(UrlExpirationBatchService.class);
+        when(batch.deactivateNextBatch(any()))
+                .thenReturn(new UrlExpirationBatchService.BatchResult(1, List.of("one")))
+                .thenReturn(new UrlExpirationBatchService.BatchResult(1, List.of("two")))
+                .thenReturn(new UrlExpirationBatchService.BatchResult(0, List.of()));
+
+        new UrlCleanupService(batch, cache).deactivateExpiredUrls();
+
+        verify(cache).evict("one");
+        verify(cache).evict("two");
+    }
+
+    @Test
+    void skipsWritesWhenNothingExpired() {
+        when(urls.findTop500ByExpiresAtBeforeAndActiveTrueOrderByIdAsc(any()))
                 .thenReturn(List.of());
 
-        cleanupService.deactivateExpiredUrls();
+        new UrlCleanupService(batches, cache).deactivateExpiredUrls();
 
-        verify(urlRepository, never()).saveAll(anyList());
-        verify(urlCacheService, never()).evict();
+        verify(urls, never()).saveAll(anyList());
+        verify(cache, never()).evict();
     }
 }

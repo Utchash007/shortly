@@ -66,5 +66,5 @@ public interface UrlRepository extends JpaRepository<Url, Long> {
      * @param now the reference timestamp, typically {@link Instant#now()}
      * @return expired but still active URLs
      */
-    List<Url> findByExpiresAtBeforeAndActiveTrue(Instant now);
+    List<Url> findTop500ByExpiresAtBeforeAndActiveTrueOrderByIdAsc(Instant now);
 }
