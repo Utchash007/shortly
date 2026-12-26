@@ -3,10 +3,13 @@ package com.shortly.app.controller;
 import com.shortly.app.service.AnalyticsService;
 import com.shortly.app.service.UrlService;
 import com.shortly.app.util.HttpRequestUtil;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,16 +31,19 @@ public class RedirectController {
 
     private final UrlService urlService;
     private final AnalyticsService analyticsService;
+    private final Counter droppedClicks;
 
     /**
      * Creates the controller with its service collaborators.
      *
      * @param urlService core shortening logic
      * @param analyticsService asynchronous click recording
+     * @param meterRegistry metrics for rejected click submissions
      */
-    public RedirectController(UrlService urlService, AnalyticsService analyticsService) {
+    public RedirectController(UrlService urlService, AnalyticsService analyticsService, MeterRegistry meterRegistry) {
         this.urlService = urlService;
         this.analyticsService = analyticsService;
+        this.droppedClicks = meterRegistry.counter("shortly.analytics.clicks.dropped");
     }
 
     /**
@@ -70,11 +76,15 @@ public class RedirectController {
     public ResponseEntity<Void> redirect(@PathVariable String shortCode, HttpServletRequest request) {
         UrlService.ResolvedRedirect resolved = urlService.resolveRedirect(shortCode);
         if (resolved.urlId() != null) {
-            analyticsService.recordClickAsync(
-                    resolved.urlId(),
-                    HttpRequestUtil.getClientIp(request),
-                    HttpRequestUtil.getUserAgent(request),
-                    HttpRequestUtil.getReferrer(request));
+            try {
+                analyticsService.recordClickAsync(
+                        resolved.urlId(),
+                        HttpRequestUtil.getClientIp(request),
+                        HttpRequestUtil.getUserAgent(request),
+                        HttpRequestUtil.getReferrer(request));
+            } catch (TaskRejectedException e) {
+                droppedClicks.increment();
+            }
         }
         return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(resolved.originalUrl())).build();
     }
