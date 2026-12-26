@@ -82,13 +82,13 @@ public class AnalyticsService {
         if (!urlRepository.existsById(urlId)) {
             throw new UrlNotFoundException("No URL exists for id " + urlId);
         }
-        long total = clickEventRepository.countByUrl_Id(urlId);
         List<ClickByDateResponse> byDate = clickEventRepository.countGroupedByDate(urlId).stream()
                 .map(row -> new ClickByDateResponse(((Date) row[0]).toLocalDate(), (Long) row[1]))
                 .toList();
         List<ClickByCountryResponse> byCountry = clickEventRepository.countGroupedByCountry(urlId).stream()
                 .map(row -> new ClickByCountryResponse((String) row[0], (Long) row[1]))
                 .toList();
+        long total = byDate.stream().mapToLong(ClickByDateResponse::clicks).sum();
         return new AnalyticsResponse(total, byDate, byCountry);
     }
 }
