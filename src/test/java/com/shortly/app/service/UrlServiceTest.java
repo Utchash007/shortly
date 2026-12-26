@@ -9,8 +9,8 @@ import com.shortly.app.exception.UrlExpiredException;
 import com.shortly.app.exception.UrlNotFoundException;
 import com.shortly.app.repository.UrlRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -40,8 +40,13 @@ class UrlServiceTest {
     @Mock
     private UrlCacheService urlCacheService;
 
-    @InjectMocks
     private UrlService urlService;
+
+    @BeforeEach
+    void setUp() {
+        urlService = new UrlService(urlRepository, shortCodeGenerator, urlCacheService,
+                new UrlDatabaseResolver(urlRepository, urlCacheService), "http://localhost:8080");
+    }
 
     /**
      * Verifies creation generates a code, persists and warms the cache.
