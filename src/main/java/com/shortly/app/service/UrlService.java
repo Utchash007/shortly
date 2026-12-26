@@ -53,6 +53,7 @@ public class UrlService {
     private final UrlRepository urlRepository;
     private final ShortCodeGenerator shortCodeGenerator;
     private final UrlCacheService urlCacheService;
+    private final UrlDatabaseResolver databaseResolver;
     private final String baseUrl;
 
     /**
@@ -61,15 +62,18 @@ public class UrlService {
      * @param urlRepository persistence for URL records
      * @param shortCodeGenerator random code generator
      * @param urlCacheService cache-aside read path
+     * @param databaseResolver transactional database fallback
      * @param baseUrl public application host used to build {@code shortUrl}, from {@code app.base-url}
      */
     public UrlService(UrlRepository urlRepository,
                       ShortCodeGenerator shortCodeGenerator,
                       UrlCacheService urlCacheService,
+                      UrlDatabaseResolver databaseResolver,
                       @Value("${app.base-url:http://localhost:8080}") String baseUrl) {
         this.urlRepository = urlRepository;
         this.shortCodeGenerator = shortCodeGenerator;
         this.urlCacheService = urlCacheService;
+        this.databaseResolver = databaseResolver;
         this.baseUrl = baseUrl;
     }
 
@@ -120,7 +124,6 @@ public class UrlService {
      * @throws UrlNotFoundException when nothing matches the supplied value
      * @throws UrlExpiredException when the link is deactivated or past expiry
      */
-    @Transactional(readOnly = true)
     public ResolvedRedirect resolveRedirect(String codeOrAlias) {
         Optional<UrlCacheService.CachedUrl> cached = urlCacheService.get(codeOrAlias);
         if (cached.isPresent()) {
@@ -131,27 +134,9 @@ public class UrlService {
             if (entry.urlId() != null) {
                 return new ResolvedRedirect(entry.urlId(), entry.originalUrl());
             }
-            return resolveFromDatabase(codeOrAlias);
+            return databaseResolver.resolve(codeOrAlias);
         }
-        return resolveFromDatabase(codeOrAlias);
-    }
-
-    /**
-     * Resolves through PostgreSQL and repopulates the cache.
-     *
-     * @param codeOrAlias the path value from {@code GET /{codeOrAlias}}
-     * @return the redirect target
-     * @throws UrlNotFoundException when nothing matches the supplied value
-     * @throws UrlExpiredException when the link is deactivated or past expiry
-     */
-    private ResolvedRedirect resolveFromDatabase(String codeOrAlias) {
-        Url url = urlRepository.resolve(codeOrAlias)
-                .orElseThrow(() -> new UrlNotFoundException("No URL exists for short code " + codeOrAlias));
-        if (!url.isActive() || url.isExpired()) {
-            throw new UrlExpiredException("This short URL has expired.");
-        }
-        urlCacheService.put(url.getShortCode(), cached(url));
-        return new ResolvedRedirect(url.getId(), url.getOriginalUrl());
+        return databaseResolver.resolve(codeOrAlias);
     }
 
     /**
